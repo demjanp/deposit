@@ -103,7 +103,35 @@ class AbstractFileSource(AbstractDatasource):
 		shutil.copy2(self._path, tgt_path)
 	
 	def save(self, store, progress = None, path = None, url = None, *args, **kwargs):
-		
+
+		def _validate_save_path(path):
+			folder, filename = os.path.split(path)
+			if os.path.normcase(os.path.basename(folder)) == "_backup":
+				return
+			if not os.path.isdir(folder):
+				return
+
+			def path_key(path):
+				folder, filename = os.path.split(path)
+				return os.path.normcase(os.path.join(os.path.realpath(folder), filename))
+
+			current = store.get_datasource()
+			current_path = None
+			if isinstance(current, AbstractFileSource) and (current.EXTENSION == self.EXTENSION):
+				current_path = current.get_path()
+			saving_current = (current_path is not None) and (path_key(path) == path_key(current_path))
+			target_name = os.path.normcase(filename)
+			extension = ".%s" % self.EXTENSION
+
+			with os.scandir(folder) as entries:
+				for entry in entries:
+					if os.path.splitext(entry.name)[1].lower() != extension:
+						continue
+					if saving_current and (os.path.normcase(entry.name) == target_name):
+						continue
+					if entry.is_file():
+						raise Exception("Directory already contains a %s file %s" % (self.EXTENSION, entry.path))
+
 		self.set_progress(progress)
 		
 		if (path is None) and (url is not None):
@@ -111,24 +139,27 @@ class AbstractFileSource(AbstractDatasource):
 		
 		if path == self.get_path():
 			path = None
+		if path is not None:
+			path = os.path.normpath(os.path.abspath(path))
+		target = self.get_path() if path is None else path
+		target, ext = os.path.splitext(target)
+		if ext.lower() != ".%s" % (self.EXTENSION):
+			ext = ".%s" % (self.EXTENSION)
+		target = target + ext
 		
+		_validate_save_path(target)
+
 		if path is not None:
 			self.set_path(path)
 			if not self.create():
 				return False
-		
-		path = self.get_path()
-		path, ext = os.path.splitext(path)
-		if ext.lower() != ".%s" % (self.EXTENSION):
-			ext = ".%s" % (self.EXTENSION)
-		path = path + ext
 		
 		# copy all is_stored resources to new folder (if not already there)
 		src_folder = store.get_folder()
 		if store.has_local_folder():
 			dst_folder = src_folder
 		else:
-			dst_folder = os.path.normpath(os.path.abspath(os.path.dirname(path)))
+			dst_folder = os.path.normpath(os.path.abspath(os.path.dirname(target)))
 		
 		resources = {}
 		if dst_folder == src_folder:
@@ -144,7 +175,7 @@ class AbstractFileSource(AbstractDatasource):
 			if not resources:
 				return False
 		
-		return self.save_data(store, resources, path)
+		return self.save_data(store, resources, target)
 	
 	def load_data(self, path):
 		# re-implement
