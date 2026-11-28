@@ -1,4 +1,4 @@
 from ._version import version as __version__
 
 title = 'Deposit'
-date = "13.11.2026"
+date = "28.11.2026"
