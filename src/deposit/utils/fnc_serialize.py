@@ -94,7 +94,7 @@ def update_local_folder(data):
 	if local_folder and not os.path.isdir(local_folder):
 		data["local_folder"] = None
 
-def legacy_data_to_store(data, store, path, progress = None):
+def legacy_data_to_store(data, store, path = None, progress = None):
 	
 	def _as_key(obj_id, is_json):
 		
@@ -111,8 +111,10 @@ def legacy_data_to_store(data, store, path, progress = None):
 	local_folder = data.get("local_folder")
 	if local_folder and os.path.isdir(local_folder):
 		store.set_local_folder(local_folder)
-	else:
+	elif path is not None:
 		local_folder = os.path.normpath(os.path.abspath(os.path.dirname(path)))
+	else:
+		local_folder = None
 	
 	is_json = False
 	
@@ -224,7 +226,9 @@ def legacy_data_to_store(data, store, path, progress = None):
 				is_image = data["objects"][obj_id]["descriptors"][name]["label"]["image"]
 				is_stored = (path is not None)
 				if is_stored:
-					url = get_updated_local_url(as_url(path), local_folder)
+					url = as_url(path)
+					if local_folder is not None:
+						url = get_updated_local_url(url, local_folder)
 				if url is not None:
 					value = dict(
 						dtype = "DResource",
@@ -285,7 +289,7 @@ def legacy_data_to_store(data, store, path, progress = None):
 	
 	return True
 
-def json_data_to_store(data, store, path, progress = None):
+def json_data_to_store(data, store, path = None, progress = None):
 	
 	def _update_url(data, local_folder):
 		
@@ -294,13 +298,15 @@ def json_data_to_store(data, store, path, progress = None):
 			value = descriptors[name]
 			if isinstance(value, dict) and (value["dtype"] == "DResource"):
 				url, filename, is_stored, is_image = value["value"]
-				if is_stored:
+				if is_stored and local_folder is not None:
 					url = get_updated_local_url(url, local_folder)
 				data["descriptors"][name]["value"] = (as_url(url), filename, is_stored, is_image)
 	
 	local_folder = data.get("local_folder")
-	if not local_folder:
-		local_folder = os.path.normpath(os.path.abspath(os.path.dirname(path)))
+	if not local_folder or not os.path.isdir(local_folder):
+		local_folder = None
+		if path is not None:
+			local_folder = os.path.normpath(os.path.abspath(os.path.dirname(path)))
 	
 	n_nodes = len(data["object_relation_graph"]["nodes"]) + len(data["class_relation_graph"]["nodes"])
 	cmax = 4*n_nodes

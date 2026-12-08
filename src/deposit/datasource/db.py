@@ -4,8 +4,8 @@ from deposit.utils.fnc_files import (is_local_url, url_to_path)
 from deposit.utils.fnc_serialize import (GRAPH_ATTRS)
 
 from collections import defaultdict
-import time
 import json
+from psycopg2 import sql
 
 class DB(AbstractDBSource):
 	
@@ -323,169 +323,69 @@ class DB(AbstractDBSource):
 		queries = {name: querystr, ...}
 		'''
 		
-		def check_table(name, schema, cursor):
-			
-			cursor.execute(
-				"SELECT table_name FROM information_schema.tables WHERE table_schema = '%s';" % (schema)
-			)
-			return name in [row[0] for row in cursor.fetchall()]
-		
-		def create_table(name, columns, tables, schema, cursor):
-			
-			if check_table(name, schema, cursor):
-				cursor.execute("DROP TABLE IF EXISTS %s.\"%s\";" % (schema, name))
-				deleted = False
-				for i in range(20):
-					time.sleep(0.5)
-					if not check_table(name, schema, cursor):
-						deleted = True
-						break
-				if not deleted:
-					raise Exception("Could not delete table \"%s\"." % (name))
-			cursor.execute("CREATE TABLE %s.\"%s\" (%s);" % (schema, name, columns))
-			cursor.connection.commit()
-			created = False
-			for i in range(20):
-				time.sleep(0.5)
-				if check_table(name, schema, cursor):
-					created = True
-					break
-			if not created:
-				raise Exception("Could not create table \"%s\"." % (name))
-		
 		identifier = self.get_identifier()
-		tables = self.get_current_tables()
+		schema = self.get_schema()
 		was_connected = self.is_connected()
 		cursor = self.get_cursor()
-		schema = self.get_schema()
-		
+
+		def save_table(name, columns, rows):
+			table = sql.Identifier(schema, identifier + "#" + name)
+			cursor.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(table))
+			cursor.execute(sql.SQL("CREATE TABLE {} ({})").format(table, sql.SQL(columns)))
+			if rows:
+				cursor.execute(
+					sql.SQL("INSERT INTO {table} SELECT * FROM pg_catalog.json_populate_recordset(NULL::{table}, %s)")
+					.format(table=table),
+					(json.dumps(rows),),
+				)
+
 		src_ = GRAPH_ATTRS["source"]
 		tgt_ = GRAPH_ATTRS["target"]
 		lbl_ = GRAPH_ATTRS["key"]
 		id_ = GRAPH_ATTRS["name"]
-		
-		table = identifier + "#db_meta"
-		columns = "variable TEXT, value TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if db_meta:
-			data = []
-			for variable in db_meta:
-				data.append({"variable": variable, "value": json.dumps(db_meta[variable])})
-			cursor.execute("""
-				DROP TYPE IF EXISTS node_;
-				CREATE TYPE node_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT variable, value FROM json_populate_recordset(null::node_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#object_nodes"
-		columns = "id INTEGER, data TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if object_nodes:
-			data = []
-			for node in object_nodes:
-				data.append({"id": node[id_], "data": json.dumps(node["data"])})
-			cursor.execute("""
-				DROP TYPE IF EXISTS node_;
-				CREATE TYPE node_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT id, data FROM json_populate_recordset(null::node_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#object_relations"
-		columns = "src INTEGER, tgt INTEGER, label TEXT, weight FLOAT"
-		create_table(table, columns, tables, schema, cursor)
-		if object_relations:
-			data = []
-			for rel in object_relations:
-				data.append({"src": rel[src_], "tgt": rel[tgt_], "label": rel[lbl_], "weight": rel["weight"] if "weight" in rel else None})
-			cursor.execute("""
-				DROP TYPE IF EXISTS rel_;
-				CREATE TYPE rel_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT src, tgt, label, weight FROM json_populate_recordset(null::rel_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#class_nodes"
-		columns = "id TEXT, data TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if class_nodes:
-			data = []
-			for node in class_nodes:
-				data.append({"id": node[id_], "data": json.dumps(node["data"])})
-			cursor.execute("""
-				DROP TYPE IF EXISTS node_;
-				CREATE TYPE node_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT id, data FROM json_populate_recordset(null::node_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#class_relations"
-		columns = "src TEXT, tgt TEXT, label TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if class_relations:
-			data = []
-			for rel in class_relations:
-				data.append({"src": rel[src_], "tgt": rel[tgt_], "label": rel[lbl_]})
-			cursor.execute("""
-				DROP TYPE IF EXISTS rel_;
-				CREATE TYPE rel_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT src, tgt, label FROM json_populate_recordset(null::rel_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#member_nodes"
-		columns = "id TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if member_nodes:
-			data = []
-			for node in member_nodes:
-				data.append({"id": json.dumps(node[id_])})
-			cursor.execute("""
-				DROP TYPE IF EXISTS node_;
-				CREATE TYPE node_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT id FROM json_populate_recordset(null::node_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#member_relations"
-		columns = "src TEXT, tgt TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if member_relations:
-			data = []
-			for rel in member_relations:
-				data.append({"src": json.dumps(rel[src_]), "tgt": json.dumps(rel[tgt_])})
-			cursor.execute("""
-				DROP TYPE IF EXISTS rel_;
-				CREATE TYPE rel_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT src, tgt FROM json_populate_recordset(null::rel_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))		
-		
-		table = identifier + "#user_tools"
-		columns = "data TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if user_tools:
-			data = []
-			for row in user_tools:
-				data.append({"data": json.dumps(row)})
-			cursor.execute("""
-				DROP TYPE IF EXISTS user_tool_;
-				CREATE TYPE user_tool_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT data FROM json_populate_recordset(null::user_tool_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		table = identifier + "#queries"
-		columns = "title TEXT, querystr TEXT"
-		create_table(table, columns, tables, schema, cursor)
-		if queries:
-			data = []
-			for title in queries:
-				data.append({"title": title, "data": json.dumps(queries[title])})
-			cursor.execute("""
-				DROP TYPE IF EXISTS node_;
-				CREATE TYPE node_ as (%s);
-				INSERT INTO %s.\"%s\" SELECT title, querystr FROM json_populate_recordset(null::node_, %%s);
-			""" % (columns, schema, table), (json.dumps(data),))
-		
-		cursor.connection.commit()
-		
-		if not was_connected:
-			self.disconnect()
-		
+
+		try:
+			with cursor.connection:
+				save_table("db_meta", "variable TEXT, value TEXT", [
+					{"variable": variable, "value": json.dumps(value)}
+					for variable, value in db_meta.items()
+				])
+				save_table("object_nodes", "id INTEGER, data TEXT", [
+					{"id": node[id_], "data": json.dumps(node["data"])}
+					for node in object_nodes
+				])
+				save_table("object_relations", "src INTEGER, tgt INTEGER, label TEXT, weight FLOAT", [
+					{"src": rel[src_], "tgt": rel[tgt_], "label": rel[lbl_], "weight": rel.get("weight")}
+					for rel in object_relations
+				])
+				save_table("class_nodes", "id TEXT, data TEXT", [
+					{"id": node[id_], "data": json.dumps(node["data"])}
+					for node in class_nodes
+				])
+				save_table("class_relations", "src TEXT, tgt TEXT, label TEXT", [
+					{"src": rel[src_], "tgt": rel[tgt_], "label": rel[lbl_]}
+					for rel in class_relations
+				])
+				save_table("member_nodes", "id TEXT", [
+					{"id": json.dumps(node[id_])}
+					for node in member_nodes
+				])
+				save_table("member_relations", "src TEXT, tgt TEXT", [
+					{"src": json.dumps(rel[src_]), "tgt": json.dumps(rel[tgt_])}
+					for rel in member_relations
+				])
+				save_table("user_tools", "data TEXT", [
+					{"data": json.dumps(row)}
+					for row in user_tools
+				])
+				save_table("queries", "title TEXT, querystr TEXT", [
+					{"title": title, "querystr": json.dumps(query)}
+					for title, query in queries.items()
+				])
+		finally:
+			if not was_connected:
+				self.disconnect()
+
 		return True
 
 	

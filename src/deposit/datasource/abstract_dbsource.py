@@ -391,12 +391,11 @@ class AbstractDBSource(AbstractDatasource):
 			return False
 		
 		if "classes" in data:
-			local_folder = data["local_folder"]
-			if not legacy_data_to_store(data, store, local_folder, progress = self._progress):
+			if not legacy_data_to_store(data, store, progress = self._progress):
 				store.callback_error("LOAD ERROR: Invalid legacy file format")
 				return False
 		else:	
-			if not json_data_to_store(data, store, self._progress):
+			if not json_data_to_store(data, store, progress = self._progress):
 				store.callback_error("LOAD ERROR: Loading data")
 				return False
 		
